@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QA Bot</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; color: #222; line-height: 1.45; }
+    h1 { margin: 0 0 0.25rem 0; }
+    p.lead { color: #666; margin-top: 0; }
+    form { display: flex; flex-direction: column; gap: 0.85rem; padding: 1.1rem; border: 1px solid #ddd; border-radius: 8px; background: #fafafa; }
+    label { display: flex; flex-direction: column; gap: 0.3rem; font-weight: 600; font-size: 0.95rem; }
+    input[type=file] { font-size: 0.9rem; }
+    button { padding: 0.65rem 1.2rem; background: #1f6feb; color: white; border: 0; border-radius: 6px; font-size: 1rem; font-weight: 600; cursor: pointer; align-self: flex-start; }
+    button:hover:not(:disabled) { background: #1858b8; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .spinner { display: inline-block; width: 13px; height: 13px; border: 2px solid #ccc; border-top-color: #1f6feb; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 0.4rem; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .error { color: #b00020; background: #fff5f5; border: 1px solid #f5c6cb; padding: 0.75rem 0.9rem; border-radius: 6px; margin-top: 1rem; }
+    .result { border: 1px solid #e0e0e0; border-radius: 8px; padding: 0.9rem 1rem; margin-top: 0.85rem; background: white; }
+    .q { font-weight: 700; margin: 0 0 0.4rem 0; font-size: 1rem; }
+    .a { margin: 0.3rem 0 0.5rem 0; }
+    .badge { display: inline-block; padding: 0.12rem 0.5rem; border-radius: 4px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; margin-left: 0.4rem; vertical-align: 1px; }
+    .badge.answered { background: #d4edda; color: #155724; }
+    .badge.not_found { background: #fff3cd; color: #856404; }
+    .badge.error { background: #f8d7da; color: #721c24; }
+    details { margin-top: 0.5rem; }
+    summary { cursor: pointer; color: #1f6feb; font-size: 0.85rem; user-select: none; }
+    .citation { background: #f6f8fa; border-left: 3px solid #1f6feb; padding: 0.5rem 0.7rem; margin: 0.45rem 0; font-size: 0.85rem; }
+    .citation .loc { font-weight: 600; color: #444; }
+    .meta { color: #777; font-size: 0.8rem; margin-top: 1.2rem; padding-top: 0.6rem; border-top: 1px solid #eee; }
+  </style>
+</head>
+<body>
+  <h1>QA Bot</h1>
+  <p class="lead">Upload a document (PDF or JSON) and a JSON file of questions. Answers are grounded in the document with citations.</p>
+
+  <form id="qa-form">
+    <label>Document
+      <input type="file" name="document" accept=".pdf,application/pdf,.json,application/json" required>
+    </label>
+    <label>Questions (JSON)
+      <input type="file" name="questions" accept=".json,application/json" required>
+    </label>
+    <button type="submit" id="submit-btn">Ask</button>
+  </form>
+
+  <div id="status" aria-live="polite"></div>
+  <div id="results"></div>
+
+  <script>
+    const form = document.getElementById('qa-form');
+    const submitBtn = document.getElementById('submit-btn');
+    const statusEl = document.getElementById('status');
+    const resultsEl = document.getElementById('results');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      resultsEl.innerHTML = '';
+      statusEl.innerHTML = '<p><span class="spinner"></span>Processing — embedding the document and asking the model in parallel...</p>';
+      submitBtn.disabled = true;
+      const originalLabel = submitBtn.textContent;
+      submitBtn.textContent = 'Working...';
+
+      try {
+        const response = await fetch('/api/qa', { method: 'POST', body: new FormData(form) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const msg = data.error || `Request failed with status ${response.status}`;
+          const rid = data.request_id || 'n/a';
+          statusEl.innerHTML = `<div class="error"><strong>Error ${response.status}:</strong> ${escapeHtml(msg)} <br><small>request id: ${escapeHtml(rid)}</small></div>`;
+          return;
+        }
+        statusEl.innerHTML = '';
+        renderResults(data);
+      } catch (err) {
+        statusEl.innerHTML = `<div class="error"><strong>Network error:</strong> ${escapeHtml(err.message || String(err))}</div>`;
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalLabel;
+      }
+    });
+
+    function renderResults(data) {
+      const meta = data.metadata || {};
+      const results = data.results || [];
+      let html = '';
+      for (const r of results) {
+        const statusKey = r.status || 'error';
+        const statusLabel = String(statusKey).replace('_', ' ');
+        html += '<div class="result">';
+        html += `<p class="q">${escapeHtml(r.question || '')}</p>`;
+        html += `<div class="a">${escapeHtml(r.answer || '')}<span class="badge ${escapeAttr(statusKey)}">${escapeHtml(statusLabel)}</span></div>`;
+        if (Array.isArray(r.citations) && r.citations.length > 0) {
+          html += `<details><summary>${r.citations.length} citation${r.citations.length === 1 ? '' : 's'}</summary>`;
+          for (const c of r.citations) {
+            const loc = c.page != null ? `${c.source} · p.${c.page}` : (c.source || 'unknown');
+            html += `<div class="citation"><div class="loc">${escapeHtml(loc)}</div>${escapeHtml(c.text || '')}</div>`;
+          }
+          html += '</details>';
+        }
+        html += '</div>';
+      }
+      const metaLine = [
+        meta.num_questions != null ? `${meta.num_questions} question${meta.num_questions === 1 ? '' : 's'}` : null,
+        meta.doc_type ? `doc: ${meta.doc_type}` : null,
+        meta.processing_time_ms != null ? `${meta.processing_time_ms} ms` : null,
+        meta.model ? `model: ${meta.model}` : null,
+      ].filter(Boolean).join(' · ');
+      if (metaLine) html += `<p class="meta">${escapeHtml(metaLine)}</p>`;
+      resultsEl.innerHTML = html;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function escapeAttr(s) {
+      return String(s).replace(/[^a-zA-Z0-9_-]/g, '');
+    }
+  </script>
+</body>
+</html>

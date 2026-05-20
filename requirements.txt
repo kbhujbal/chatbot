@@ -1,0 +1,17 @@
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+python-dotenv==1.0.1
+python-multipart==0.0.19
+pydantic-settings==2.7.0
+langchain==0.3.13
+langchain-openai==0.2.14
+langchain-community==0.3.13
+langchain-chroma==0.1.4
+rank-bm25==0.2.2
+chromadb==0.5.23
+openai==1.58.1
+pypdf==5.1.0
+structlog==24.4.0
+pytest==8.3.4
+pytest-asyncio==0.25.0
+httpx==0.28.1
